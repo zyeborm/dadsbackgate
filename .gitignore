@@ -1,0 +1,4 @@
+/config/
+/data/
+/deploy/device-defaults.php
+*.zip
