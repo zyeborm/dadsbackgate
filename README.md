@@ -14,6 +14,22 @@ sudo bash deploy/install.sh /var/www/html www-data
 
 Replace `/var/www/html` with the document root for the target HTTPS vhost and `www-data` with its actual PHP worker group/user (the script expects a user with a matching group). The installer copies only the app and two public files into dedicated directories. It refuses to overwrite an existing project configuration. Enter your existing Google OAuth client secret (or generate one at the prompt), a new linking password, a gate PIN (optional auto-generation), and MQTT credentials. Use a dedicated MQTT user with ACLs for these topics where possible. `deploy/device-defaults.php` supplies the ZIP-specific default prefixes. When installing from GitHub, enter the two MQTT prefixes manually.
 
+For an existing or interrupted installation, repair deployed code and permissions without running setup or replacing credentials/configuration:
+
+```sh
+sudo bash deploy/install.sh --upgrade /var/www/vapourforge.com vapourforge-web
+```
+
+Use the identity from the site's PHP-FPM pool `user`/`group`, not Apache's user. Public files (including `.htaccess`) are deployed before interactive setup; `--upgrade` can repair a partial installation. Back up deployed code and private configuration/state before upgrading. The repair changes ownership/modes of existing state to the selected worker, preserving its contents.
+
+### Apache/PHP diagnostics and logging
+
+CLI PHP and Apache/FPM may use different users and INI files. Check the vhost's `SetHandler` socket, its FPM pool, PHP version (8.1+), and effective `open_basedir`. If a restriction is configured, allow the private application, state and MQTT vendor paths as well as the webroot; retain the site's isolation. Test private app/config/vendor readability and state writability as the actual worker. Avoid public `phpinfo()` pages.
+
+Configure `log_errors=On`, `display_errors=Off`, and `display_startup_errors=Off` in the site's FPM configuration, with an `error_log` outside the webroot that the worker can write and log rotation preserves. PHP errors may be in this pool log rather than Apache's vhost error log. For this deployment it is `/var/log/php8.5-fpm-vapourforge.log` (0640, owned by `vapourforge-web`, with existing per-site rotation). Keep logs private. The router enables logging and catches bootstrap/configuration failures as well as request errors: clients receive generic JSON HTTP 503; diagnostics include only exception class, source basename and line, never exception messages, traces or request/config values. PHP startup errors before the router executes still depend on the server's logging configuration.
+
+If HTTPS stalls before reaching PHP and Apache reports `MaxRequestWorkers`, inspect active connections. Stalled TLS handshakes can occupy all prefork workers. This host uses `RequestReadTimeout handshake=10` with `mod_reqtimeout`, retaining its existing header/body limits and TLS settings. See [Apache's handshake timeout documentation](https://httpd.apache.org/docs/2.4/mod/mod_reqtimeout.html#requestreadtimeout).
+
 The webroot contains only `google-home/index.php` and `.htaccess`; configuration, OAuth hashes, token hashes, request ledger, and MQTT credentials remain under `/opt/vapourforge-mqtt/google-home`. The installer sets private config root-owned/readable by the PHP worker and state writable by the PHP worker. Do not put private files under the document root. The application assumes one host and a local filesystem supporting flock and atomic rename. Back up the config and private state directory securely. Delete a project's `state.json` while requests are stopped to revoke all links (also resets deduplication and cooldown). Keep normal webserver access logs private; OAuth query strings may contain temporary authorization data.
 
 ## Google Developer Console
@@ -42,5 +58,7 @@ Only applicable AC power control is advertised. There is no temperature control,
 ## Test
 
 `php tests/test.php` uses a fake bus and temporary state, so it never touches a real broker. `find . -name '*.php' -exec php -l {} \;` checks syntax. `python3 tests/http_test.py` launches a local PHP test server with a fake MQTT implementation and exercises OAuth and fulfillment. Live Google account linking, Android Auto and the actual installed MQTT library/broker must still be tested on the target host.
+
+`sudo bash tests/install_test.sh PHP_USER` exercises interrupted setup, public/hidden file deployment, upgrade permissions, and config/state preservation using temporary paths. The HTTP tests also verify sanitized bootstrap failure logging and JSON 503 responses.
 
 Reference: https://developers.home.google.com/cloud-to-cloud/project/authorization ; https://developers.home.google.com/cloud-to-cloud/traits/openclose ; https://developers.home.google.com/cloud-to-cloud/enhancements/secondary-user-verification ; https://developers.home.google.com/cloud-to-cloud/guides/acunit

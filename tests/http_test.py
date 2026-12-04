@@ -13,7 +13,9 @@ with tempfile.TemporaryDirectory() as t:
     with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
     env={**os.environ,'VF_GOOGLE_HOME_ROOT':str(d),'FAKE_MQTT_STATE':str(mock)}
     with open(d/'server.log','w+') as log:
-        proc=subprocess.Popen(['php','-S',f'127.0.0.1:{port}',str(ROOT/'public'/'index.php')],env=env,stdout=log,stderr=log)
+        errors=d/'errors.log'
+        command=['php','-d','log_errors=0','-d','display_errors=1','-d','error_log='+str(errors),'-S',f'127.0.0.1:{port}',str(ROOT/'public'/'index.php')]
+        proc=subprocess.Popen(command,env=env,stdout=log,stderr=log)
         base=f'http://127.0.0.1:{port}/google-home/test'
         def call(path, form=None, body=None, headers=None):
             h=dict(headers or {}); data=None
@@ -59,6 +61,26 @@ with tempfile.TemporaryDirectory() as t:
             assert intent('DISCONNECT',header=auth2)[0]==200
             assert intent('SYNC',header=auth)[0]==401 and call('/oauth/token',form=refresh)[0]==400
             print('PASS: HTTP health, redirect validation, CSRF, account linking, single-use code, token refresh, authenticated SYNC/QUERY/EXECUTE, gate/AC dedup, unlink revocation')
+            # Break only the temporary private app, never the repository or live config.
+            (d/'app').unlink(); (d/'app').mkdir()
+            sentinel='DO-NOT-LOG-test-credential'
+            failures=[None, '<?php invalid syntax here',
+                      '<?php throw new RuntimeException("'+sentinel+'");',
+                      '<?php trigger_error("'+sentinel+'", E_USER_WARNING);']
+            for source in failures:
+                proc.terminate();proc.wait(timeout=5)
+                if source is not None:(d/'app'/'bridge.php').write_text(source)
+                proc=subprocess.Popen(command,env=env,stdout=log,stderr=log)
+                for attempt in range(50):
+                    try:response=call('/health');break
+                    except OSError:time.sleep(.05)
+                else:raise AssertionError('PHP test server did not start')
+                assert decode(response,503)=={'error':'server_error'}
+            logged=errors.read_text()
+            for kind in ['ErrorException','ParseError','RuntimeException']:assert kind in logged,logged
+            assert sentinel not in logged and 'Stack trace' not in logged,logged
+            log.flush();log.seek(0);assert sentinel not in log.read()
+            print('PASS: missing bootstrap, parse error, exception and warning return generic JSON 503 and log safe diagnostics')
         except Exception:
             log.seek(0);print(log.read());raise
         finally:proc.terminate();proc.wait(timeout=5)
