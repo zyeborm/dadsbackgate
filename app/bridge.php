@@ -52,11 +52,27 @@ function redirectAllowed(array $c, string $uri): bool {
     ], true);
 }
 function loginPage(string $nonce, string $base, string $error = ''): never {
+    $passwordToggle = <<<'JS'
+    const password = document.getElementById('link-password');
+    const showPassword = document.getElementById('show-password');
+    showPassword.checked = false;
+    showPassword.addEventListener('change', () => {
+        password.type = showPassword.checked ? 'text' : 'password';
+    });
+    document.getElementById('password-toggle').hidden = false;
+    JS;
+    $scriptHash = base64_encode(hash('sha256', $passwordToggle, true));
     header('Content-Type: text/html; charset=utf-8');
-    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+    header("Content-Security-Policy: default-src 'none'; script-src 'sha256-$scriptHash'; style-src 'unsafe-inline'; form-action 'self' https://oauth-redirect.googleusercontent.com https://oauth-redirect-sandbox.googleusercontent.com; base-uri 'none'; frame-ancestors 'none'");
     echo '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MQTT Control</title><style>body{font:16px system-ui;max-width:440px;margin:40px auto;padding:20px;color:#17332b}input:not([type=checkbox]),button{box-sizing:border-box;width:100%;padding:12px;margin:8px 0 18px}button{background:#17634b;color:white;border:0;border-radius:6px;font-weight:bold}label{display:block}small{display:block;margin:12px 0}</style><h1>MQTT Control</h1><p>Link Google Home to your authorised devices.</p>';
     if ($error !== '') echo '<p role="alert">'.esc($error).'</p>';
-    echo '<form method="post" action="'.esc($base.'/oauth/authorize').'"><input type="hidden" name="nonce" value="'.esc($nonce).'"><label>Account<input name="username" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><label><input type="checkbox" name="no_pin" value="1"> Allow gate operation without a spoken PIN</label><small>Without a PIN, anyone able to issue commands through your linked Google Home account may actuate the gate. The gate has no reliable position feedback; an open command sends a pulse and may stop or close a gate that is already moving or open.</small><button>Sign in and authorise Google Home</button></form></html>'; exit;
+    echo '<form method="post" action="'.esc($base.'/oauth/authorize').'"><input type="hidden" name="nonce" value="'.esc($nonce).'">';
+    echo '<label>Account<input name="username" autocomplete="username" required></label>';
+    echo '<label>Password<input id="link-password" name="password" type="password" autocomplete="current-password" required></label>';
+    echo '<div id="password-toggle" hidden><label><input id="show-password" type="checkbox" autocomplete="off" aria-controls="link-password"> Show password</label></div>';
+    echo '<label><input type="checkbox" name="no_pin" value="1"> Allow gate operation without a spoken PIN</label><small>Without a PIN, anyone able to issue commands through your linked Google Home account may actuate the gate. The gate has no reliable position feedback; an open command sends a pulse and may stop or close a gate that is already moving or open.</small><button>Sign in and authorise Google Home</button></form>';
+    echo '<script>'.$passwordToggle.'</script></html>';
+    exit;
 }
 function authorize(array $c, Store $s, string $method): never {
     $cookie = 'vf_google_link'; $path = $c['base_path'].'/oauth/authorize';
